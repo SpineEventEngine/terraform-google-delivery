@@ -184,39 +184,54 @@ The login, password, and port reach the container only when it is enabled, too.
 parameters are optional and have default values we recommend to set your own `login` and `password`. The instruction
 of how to set sensitive values to the Terraform configuration is available in the [docs][tfvars].
 
-**[10]** The VM runs under the service account whose email is given in `service_account_email`.
-The input is required, and the module creates no service account and grants no IAM roles. That is
-why the example creates the account and grants it the Logs Writer role itself, and why
-`depends_on` makes Terraform complete the grant before it creates the VM. The email is built from
-the ID of the account and the project, which are known when Terraform plans, rather than read
-from the `email` attribute of the account, which is known only after apply. The Google-maintained
-instance template module that this module builds upon fails the plan on an unknown email, from its
-version `15.4.1` (see the [upstream issue][vm-issue-602]). See [Service account](#service-account)
-for the details.
+**[10]** The service account the VM runs under. This input is required. The module does not
+create the account and does not grant it any roles, so the example does both itself: it creates
+`google_service_account.delivery` and grants it the Logs Writer role. `depends_on` makes
+Terraform complete the grant before it creates the VM. The email is assembled from the account ID
+and the project rather than read from `google_service_account.delivery.email`, because that
+attribute is known only after the account is created. The Google-maintained module that this
+module builds upon cannot plan with an unknown email since its version `15.4.1` (see
+the [upstream issue][vm-issue-602]). See [Service account](#service-account) for what the account
+needs, and for what happens when something is missing.
 
 Service account
 ----------
 
-The VM runs under the existing service account whose email is given in the required
-`service_account_email` input. **The module creates no service account and grants no IAM roles.**
-Create the account and grant its roles in your own configuration, as the example above does,
-or outside Terraform.
+Every Compute Engine VM runs under a service account: the Google Cloud identity that programs
+on the VM use when they call Google Cloud APIs. The Delivery server VM runs under the service
+account whose email you give in the required `service_account_email` input.
 
-The account needs the following roles:
+**The module does not create the service account, and it does not grant the account any IAM
+roles.** Preparing the account is your job. Before you apply the module, you must:
 
-| Role                                                       | Granted on                          | Needed for                                                                                                                                                        |
-|------------------------------------------------------------|-------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Logs Writer (`roles/logging.logWriter`)                    | The project.                        | Sending the container logs to Cloud Logging, which the module turns on for the VM. Without the role, the logs do not reach Cloud Logging, and nothing reports it. |
-| Artifact Registry Reader (`roles/artifactregistry.reader`) | The repository of the server image. | Pulling a private server image. The published image is public and needs no role.                                                                                  |
+1. Create the service account, or choose an existing one.
+2. Grant the account the roles listed in the table below.
+3. Make sure that the identity running Terraform has the Service Account User role
+   (`roles/iam.serviceAccountUser`) on the account. Compute Engine requires it to attach
+   the account to the VM.
+4. Pass the email of the account in `service_account_email`.
 
-The server calls no Google Cloud APIs, so the account needs no other roles. Prefer an account
-dedicated to the Delivery server over the Compute Engine default service account, which often
-holds the Editor role in the whole project. The VM has the `cloud-platform` scope, so any process
-on the VM can act with every role of its account.
+The example above does all four in the same configuration as the module.
 
-Grant the roles before the VM is created, because the VM pulls the image and starts sending
-the logs at boot. With the grants in your configuration, make the module depend on them. For
-a private image, the example above gains the following:
+### The roles to grant
+
+| Role                                                       | Grant it on                                            | When it is needed                                                        | What happens if it is missing                                                                                                                            |
+|------------------------------------------------------------|--------------------------------------------------------|--------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Logs Writer (`roles/logging.logWriter`)                    | The project.                                           | Always.                                                                  | The server runs, but its logs never reach Cloud Logging. Neither Terraform nor the server reports this.                                                  |
+| Artifact Registry Reader (`roles/artifactregistry.reader`) | The Artifact Registry repository that holds the image. | Only for a private image. The published Delivery server image is public. | The VM cannot download the image, so the server never starts. `terraform apply` still succeeds, because Terraform does not wait for the server to start. |
+
+The account needs no other roles, because the server itself calls no Google Cloud APIs. Do not
+give it more: the VM has the `cloud-platform` access scope, so any program on the VM, and anyone
+who logs in to it, can act with every role of the account. For the same reason, prefer
+an account dedicated to the Delivery server over the Compute Engine default service account,
+which in many projects holds the Editor role over the whole project.
+
+### Granting the roles in time
+
+Grant the roles before Terraform creates the VM, because the VM downloads the image and starts
+sending logs as soon as it boots. When the grants are in the same configuration as the module,
+make the module depend on them, so that Terraform creates them first. For a private image, the
+example above gains the following:
 
 ```terraform
 resource "google_artifact_registry_repository_iam_member" "delivery-image-reader" {
@@ -236,12 +251,41 @@ module "delivery" {
 }
 ```
 
-The email reaches the VM as follows. The Delivery module passes `service_account_email` unchanged
-to its internal [`instance-template`](modules/instance-template) module. That module passes it to
-the Google-maintained instance template module as `service_account.email`, with the
-`cloud-platform` scope and with `create_service_account = false`, so that the Google-maintained
-module does not create an account of its own. The VM is created from the resulting instance
-template. None of the three modules creates a service account.
+### When something is missing
+
+Neither Terraform nor the module can check the roles of the account: the module checks only that
+`service_account_email` looks like the email of a service account. A missing role shows up only
+once the VM runs:
+
+- **Logs Writer was missing.** Grant the role. The logs reach Cloud Logging once the role takes
+  effect, usually within a few minutes; the logs written before that may be missing. Meanwhile,
+  the output of the server is on the VM: connect to it over SSH and run
+  `sudo docker logs delivery-server`.
+- **Artifact Registry Reader was missing.** Grant the role, and then restart the VM, for example
+  with `gcloud compute instances reset delivery-server --zone <zone>`. The VM downloads the image
+  only when it boots. It does so on every boot, so removing the role later stops the server
+  at the next restart of the VM. The download error is in the output of the startup script:
+  `gcloud compute instances get-serial-port-output delivery-server --zone <zone>`.
+
+Two other mistakes make `terraform apply` fail, with an error from Compute Engine, when it creates
+the instance template or the VM: an email of an account that does not exist, and an identity
+running Terraform without the Service Account User role on the account.
+
+### How the email reaches the VM
+
+Three Terraform modules take part, and only the first one is meant for you:
+
+1. **The Delivery module**, in the root of this repository, which you call as
+   `SpineEventEngine/delivery/google`. You give it `service_account_email`.
+2. **The internal [`instance-template`](modules/instance-template) module.** The Delivery module
+   passes `service_account_email` to it unchanged.
+3. **The Google-maintained [`instance_template`][vm-instance-template] module**, which creates
+   the instance template, the blueprint that Compute Engine creates the VM from. The internal module
+   passes it the email as `service_account.email`, together with the `cloud-platform` scope.
+
+The Google-maintained module creates a service account of its own unless told otherwise. The
+internal module tells it otherwise, with `create_service_account = false`. As a result, none of
+the three modules creates a service account.
 
 Outputs
 ----------
@@ -267,14 +311,16 @@ module "app" {
 Upgrading from `0.24.0`
 ----------
 
-The `service_account_email` input is new, and it is required. Version `0.24.0` ran the VM under
-the Compute Engine default service account, which the module looked up by itself. The module no
-longer does that, and the plan fails until the input is set. Choose one of the following:
+The `service_account_email` input is new, and it is required, so you must add it to your
+configuration. Version `0.24.0` ran the VM under the Compute Engine default service account,
+which the module looked up by itself. The module no longer does that, and `terraform plan` fails
+until the input is set. Choose one of the following:
 
-- **Run the VM under a dedicated account.** Create the account, grant it the Logs Writer role,
-  and pass its email, as the example above does. The instance template changes with the account,
-  so the VM is replaced once during the upgrade, with a downtime while that happens. The static IP
-  address is declared outside the module and is kept.
+- **Run the VM under a dedicated account.** Create the account, grant it the roles described
+  in [Service account](#service-account), and pass its email, as the example above does.
+  The instance template changes with the account, so the VM is replaced once during the upgrade,
+  with a downtime while that happens. The static IP address is declared outside the module
+  and is kept.
 - **Keep the default service account.** Pass its email,
   `PROJECT_NUMBER-compute@developer.gserviceaccount.com`, where `PROJECT_NUMBER` is the number of
   your project. The instance template keeps its settings, so the VM is not replaced, and the VM
@@ -311,4 +357,5 @@ declared outside the module and is kept.
 [regions-zones]: https://cloud.google.com/compute/docs/regions-zones
 [server-readme]: https://github.com/SpineEventEngine/delivery/blob/master/server/README.md
 [tfvars]: https://developer.hashicorp.com/terraform/tutorials/configuration-language/sensitive-variables#set-values-with-a-tfvars-file
+[vm-instance-template]: https://registry.terraform.io/modules/terraform-google-modules/vm/google/latest/submodules/instance_template
 [vm-issue-602]: https://github.com/terraform-google-modules/terraform-google-vm/issues/602
