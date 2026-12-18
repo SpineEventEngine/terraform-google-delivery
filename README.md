@@ -24,6 +24,14 @@ configurations of your root configuration, as the example below shows. Terraform
 credentials through [Application Default Credentials][adc]. On a workstation,
 `gcloud auth application-default login` provides them.
 
+Besides the Compute Engine permissions, the identity running Terraform creates the service account
+of the VM and grants it a role in the project, which the Service Account Admin
+(`roles/iam.serviceAccountAdmin`) and Project IAM Admin (`roles/resourcemanager.projectIamAdmin`)
+roles allow. It also needs the Service Account User role (`roles/iam.serviceAccountUser`) on the
+account, to attach the account to the VM, and the project needs the IAM API (`iam.googleapis.com`)
+enabled. With an account of your own given in `service_account`, only the Service Account User
+role on that account is needed. See [Service account](#service-account) for the details.
+
 The tests in the `tests` directory run with `terraform test` after `terraform init -backend=false`,
 which installs the providers and registers the modules the tests refer to. They mock the
 providers, so they need no Google Cloud project, but they need Terraform `1.7.0` or newer,
@@ -165,15 +173,73 @@ The login, password, and port reach the container only when it is enabled, too.
 parameters are optional and have default values we recommend to set your own `login` and `password`. The instruction
 of how to set sensitive values to the Terraform configuration is available in the [docs][tfvars].
 
+Service account
+----------
+
+The VM runs under the `delivery-server` service account, which the module creates and grants
+the Logs Writer role (`roles/logging.logWriter`) in the project. The role lets the VM send
+the container logs to Cloud Logging, and the VM needs no other: the server calls no Google Cloud
+APIs. The module does not use the Compute Engine default service account, because that account
+often holds the Editor role in the whole project, which any process on the VM could then use.
+
+To run the VM under an account of your own, pass its email as `service_account = { email = "…" }`.
+The module then creates no account and grants no role, so grant the account the Logs Writer role
+yourself for the container logs to reach Cloud Logging.
+
+The VM pulls the server image with the credentials of its account. The published image is public
+and needs no role. A private image in Artifact Registry needs the Artifact Registry Reader role
+(`roles/artifactregistry.reader`) on its repository, granted before the VM starts, because the VM
+pulls the image at boot. Create the account in your configuration for that, and make the module
+depend on the grants:
+
+```terraform
+resource "google_service_account" "delivery" {
+  project    = var.project
+  account_id = "delivery-server"
+}
+
+resource "google_project_iam_member" "delivery-log-writer" {
+  project = var.project
+  role    = "roles/logging.logWriter"
+  member  = google_service_account.delivery.member
+}
+
+resource "google_artifact_registry_repository_iam_member" "delivery-image-reader" {
+  project    = "my-images-project"   # The project, location, and name of the image repository.
+  location   = "europe"
+  repository = "my-containers"
+  role       = "roles/artifactregistry.reader"
+  member     = google_service_account.delivery.member
+}
+
+module "delivery" {
+  source = "SpineEventEngine/delivery/google"
+  # ...
+  service_account = {
+    # The email is built from the ID and the project of the account, which are known when
+    # Terraform plans, rather than taken from its `email` attribute, which is not [10].
+    email = "${google_service_account.delivery.account_id}@${var.project}.iam.gserviceaccount.com"
+  }
+  depends_on = [
+    google_project_iam_member.delivery-log-writer,
+    google_artifact_registry_repository_iam_member.delivery-image-reader,
+  ]
+}
+```
+**[10]** The Google-maintained instance template module that this module builds upon fails
+the plan when the email of the account is not known yet, from its version `15.4.1`. See
+the [upstream issue][vm-issue-602].
+
 Outputs
 ----------
 
-| Output       | Description                                                                      |
-|--------------|----------------------------------------------------------------------------------|
-| `server`     | The name of the created Delivery server VM.                                      |
-| `ip_address` | The external IP address of the VM.                                               |
-| `port`       | The port on which the Delivery server accepts gRPC connections.                  |
-| `network`    | The created VPC network: its name and the subnetwork of every configured region. |
+| Output                  | Description                                                                      |
+|-------------------------|----------------------------------------------------------------------------------|
+| `server`                | The name of the created Delivery server VM.                                      |
+| `ip_address`            | The external IP address of the VM.                                               |
+| `port`                  | The port on which the Delivery server accepts gRPC connections.                  |
+| `network`               | The created VPC network: its name and the subnetwork of every configured region. |
+| `service_account_email` | The email of the service account the VM runs as.                                 |
 
 `ip_address` and `port` together give the address at which the main application reaches the
 server. Reading `ip_address` also makes the reader depend on the VM, so that the resources
@@ -185,6 +251,19 @@ module "app" {
   delivery_server = "${module.delivery.ip_address}:${module.delivery.port}"
 }
 ```
+
+Upgrading from `0.24.0`
+----------
+
+The VM now runs under a service account created by the module rather than under the Compute
+Engine default service account. The instance template changes with the account, so the VM is
+replaced once during the upgrade, with a downtime while that happens. The static IP address is
+declared outside the module and is kept.
+
+Before upgrading, make sure the identity running Terraform holds the permissions listed under
+[Requirements](#requirements). To keep the default service account instead, together with
+the access it has, pass its email, `PROJECT_NUMBER-compute@developer.gserviceaccount.com`,
+in `service_account`. The instance template then keeps its settings, and the VM is not replaced.
 
 Upgrading from `0.11.0`
 ----------
@@ -217,3 +296,4 @@ declared outside the module and is kept.
 [regions-zones]: https://cloud.google.com/compute/docs/regions-zones
 [server-readme]: https://github.com/SpineEventEngine/delivery/blob/master/server/README.md
 [tfvars]: https://developer.hashicorp.com/terraform/tutorials/configuration-language/sensitive-variables#set-values-with-a-tfvars-file
+[vm-issue-602]: https://github.com/terraform-google-modules/terraform-google-vm/issues/602
