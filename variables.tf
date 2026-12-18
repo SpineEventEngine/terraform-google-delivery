@@ -58,6 +58,23 @@ variable "vm_machine_type" {
   default     = "e2-highcpu-2"
 }
 
+variable "service_account_email" {
+  description = <<EOT
+    The email of an existing service account for the Delivery server VM to run as.
+
+    The module creates no service account and grants no IAM roles. Create the account and
+    grant it its roles outside the module, before the VM starts:
+    - `roles/logging.logWriter` in the project, for the container logs to reach Cloud Logging;
+    - `roles/artifactregistry.reader` on the repository of the container image, when the image
+      is private.
+  EOT
+  type        = string
+  validation {
+    condition     = can(regex("^[^@/\\s]+@[^@/\\s]+\\.gserviceaccount\\.com$", var.service_account_email))
+    error_message = "The `service_account_email` must be the email of a service account, such as `name@project.iam.gserviceaccount.com`."
+  }
+}
+
 variable "env" {
   description = <<EOT
     Environment variables to set for the Delivery server.

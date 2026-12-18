@@ -78,6 +78,9 @@ module "instance_template" {
   machine_type        = var.vm_machine_type
   env                 = concat(var.env, local.portEnv, local.adminEnv)
   additional_metadata = var.metadata
+  # The VM runs under the account given by the caller. Neither this module nor the instance
+  # template module creates a service account or grants an IAM role.
+  service_account_email = var.service_account_email
 }
 
 resource "google_compute_instance_from_template" "delivery-server" {
