@@ -36,11 +36,3 @@ output "network" {
   description = "The network created for the Delivery server."
   value       = module.delivery_network
 }
-
-output "service_account_email" {
-  description = <<EOT
-    The email of the service account the Delivery server VM runs as: the one created by
-    the module, or the one given in `service_account`.
-  EOT
-  value       = local.serviceAccountEmail
-}

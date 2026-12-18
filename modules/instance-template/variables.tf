@@ -50,7 +50,12 @@ variable "additional_metadata" {
 }
 
 variable "service_account_email" {
-  description = "The email of the service account for the instances to run as."
+  description = <<EOT
+    The email of an existing service account for the instances to run as.
+
+    The Delivery module passes its own `service_account_email` input here unchanged.
+    This module creates no service account and grants no IAM roles.
+  EOT
   type        = string
 }
 

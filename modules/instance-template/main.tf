@@ -37,7 +37,9 @@ module "vm_instance_template" {
   name_prefix         = "delivery-${var.region}"
   preemptible         = false
   on_host_maintenance = "MIGRATE"
-  # The instances run under the given account, so the module must not create one of its own.
+  # The upstream module creates a service account of its own unless told otherwise.
+  # The instances run under the account given in `service_account_email` instead,
+  # and no account is created.
   create_service_account = false
   # The `cloud-platform` scope leaves the access of the VM to the IAM roles of the account,
   # as Google recommends for the accounts dedicated to a workload.

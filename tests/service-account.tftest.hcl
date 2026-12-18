@@ -12,7 +12,7 @@
 # and limitations under the License.
 #
 
-# The tests run the module with mocked providers, so they need no Google Cloud project.
+# The tests plan the module with mocked providers, so they need no Google Cloud project.
 # The provider mocks need Terraform 1.7 or newer, while the module itself supports 1.3.
 
 mock_provider "google" {}
@@ -26,74 +26,26 @@ variables {
   vm_address = "203.0.113.10"
 }
 
-run "account_created" {
-  command = plan
-  assert {
-    condition     = length(google_service_account.delivery-server) == 1
-    error_message = "The module must create a service account when none is given."
-  }
-  assert {
-    condition     = google_service_account.delivery-server[0].account_id == "delivery-server"
-    error_message = "The created service account must be named `delivery-server`."
-  }
-  assert {
-    condition     = google_service_account.delivery-server[0].project == "example-project"
-    error_message = "The service account must be created in the project of the server."
-  }
-  assert {
-    condition     = length(google_project_iam_member.delivery-server-log-writer) == 1
-    error_message = "The created service account must be granted a role."
-  }
-  assert {
-    condition     = google_project_iam_member.delivery-server-log-writer[0].role == "roles/logging.logWriter"
-    error_message = "The created service account must be allowed to write logs."
-  }
-  assert {
-    condition     = google_project_iam_member.delivery-server-log-writer[0].project == "example-project"
-    error_message = "The role must be granted in the project of the server."
-  }
-}
-
-# The upstream `instance_template` module fails the plan when the email of the account is
-# unknown, so the email of the created account must be known at plan time.
-run "created_account_email_known_at_plan" {
-  command = plan
-  assert {
-    condition     = output.service_account_email == "delivery-server@example-project.iam.gserviceaccount.com"
-    error_message = "The `service_account_email` output must carry the email of the created account."
-  }
-  assert {
-    condition     = google_project_iam_member.delivery-server-log-writer[0].member == "serviceAccount:delivery-server@example-project.iam.gserviceaccount.com"
-    error_message = "The role must be granted to the created account."
-  }
-}
-
-run "given_account_used" {
+run "given_account_used_without_creating_one" {
   command = plan
   variables {
-    service_account = { email = "runner@example-project.iam.gserviceaccount.com" }
+    service_account_email = "delivery-server@example-project.iam.gserviceaccount.com"
   }
+  # The upstream `instance_template` module reports the account it creates, and reports
+  # nothing when it creates none.
   assert {
-    condition     = length(google_service_account.delivery-server) == 0
-    error_message = "The module must not create a service account when one is given."
-  }
-  assert {
-    condition     = length(google_project_iam_member.delivery-server-log-writer) == 0
-    error_message = "The module must not grant roles to the given service account."
-  }
-  assert {
-    condition     = output.service_account_email == "runner@example-project.iam.gserviceaccount.com"
-    error_message = "The `service_account_email` output must carry the email of the given account."
+    condition     = length(module.instance_template.template.service_account_info) == 0
+    error_message = "The instance template module must create no service account."
   }
 }
 
 run "default_compute_account_accepted" {
   command = plan
   variables {
-    service_account = { email = "123456789012-compute@developer.gserviceaccount.com" }
+    service_account_email = "123456789012-compute@developer.gserviceaccount.com"
   }
   assert {
-    condition     = output.service_account_email == "123456789012-compute@developer.gserviceaccount.com"
+    condition     = length(module.instance_template.template.service_account_info) == 0
     error_message = "The Compute Engine default service account must be accepted."
   }
 }
@@ -101,31 +53,31 @@ run "default_compute_account_accepted" {
 run "account_name_rejected" {
   command = plan
   variables {
-    service_account = { email = "delivery-server" }
+    service_account_email = "delivery-server"
   }
-  expect_failures = [var.service_account]
+  expect_failures = [var.service_account_email]
 }
 
 run "account_resource_name_rejected" {
   command = plan
   variables {
-    service_account = { email = "projects/example-project/serviceAccounts/runner@example-project.iam.gserviceaccount.com" }
+    service_account_email = "projects/example-project/serviceAccounts/delivery-server@example-project.iam.gserviceaccount.com"
   }
-  expect_failures = [var.service_account]
+  expect_failures = [var.service_account_email]
 }
 
 run "empty_account_rejected" {
   command = plan
   variables {
-    service_account = { email = "" }
+    service_account_email = ""
   }
-  expect_failures = [var.service_account]
+  expect_failures = [var.service_account_email]
 }
 
-run "account_without_email_rejected" {
+run "null_account_rejected" {
   command = plan
   variables {
-    service_account = { email = null }
+    service_account_email = null
   }
-  expect_failures = [var.service_account]
+  expect_failures = [var.service_account_email]
 }

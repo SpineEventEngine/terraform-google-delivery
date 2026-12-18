@@ -58,26 +58,20 @@ variable "vm_machine_type" {
   default     = "e2-highcpu-2"
 }
 
-variable "service_account" {
+variable "service_account_email" {
   description = <<EOT
-    An existing service account for the Delivery server VM to run as, given by its email.
+    The email of an existing service account for the Delivery server VM to run as.
 
-    When omitted, the module creates the `delivery-server` service account and grants it
-    the `roles/logging.logWriter` role in the project, so that the VM can send the container
-    logs to Cloud Logging. The module grants no role to the account given here.
-
-    The account is an object rather than a bare email, so that whether it is given is known
-    when Terraform plans, even when its email is known only after apply.
+    The module creates no service account and grants no IAM roles. Create the account and
+    grant it its roles outside the module, before the VM starts:
+    - `roles/logging.logWriter` in the project, for the container logs to reach Cloud Logging;
+    - `roles/artifactregistry.reader` on the repository of the container image, when the image
+      is private.
   EOT
-  type = object({
-    email = string
-  })
-  default = null
+  type        = string
   validation {
-    condition = var.service_account == null ? true : can(
-      regex("^[^@/\\s]+@[^@/\\s]+\\.gserviceaccount\\.com$", var.service_account.email)
-    )
-    error_message = "The `email` of the `service_account` must be the email of a service account, such as `name@project.iam.gserviceaccount.com`."
+    condition     = can(regex("^[^@/\\s]+@[^@/\\s]+\\.gserviceaccount\\.com$", var.service_account_email))
+    error_message = "The `service_account_email` must be the email of a service account, such as `name@project.iam.gserviceaccount.com`."
   }
 }
 
