@@ -49,6 +49,11 @@ variable "additional_metadata" {
   default     = {}
 }
 
+variable "service_account_email" {
+  description = "The email of the service account for the instances to run as."
+  type        = string
+}
+
 variable "image_project" {
   description = "The project of the GCE image."
   type        = string

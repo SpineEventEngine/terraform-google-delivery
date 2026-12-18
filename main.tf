@@ -32,6 +32,46 @@ module "delivery_network" {
 }
 
 locals {
+  # Whether the module creates the service account of the VM, rather than using the given one.
+  createServiceAccount = var.service_account == null
+
+  # The email of the created account is built from its ID and project, the way the `google`
+  # provider builds it, because its `email` attribute stays unknown until apply. The upstream
+  # `instance_template` module fails the plan on an unknown email from version 15.4.1:
+  # https://github.com/terraform-google-modules/terraform-google-vm/issues/602
+  # The ID and the project are read from the account, so that whatever uses the email is
+  # created after the account.
+  serviceAccountEmail = (local.createServiceAccount
+    ? "${google_service_account.delivery-server[0].account_id}@${google_service_account.delivery-server[0].project}.iam.gserviceaccount.com"
+    : var.service_account.email
+  )
+}
+
+# The identity of the Delivery server VM. The VM runs under it rather than under the Compute
+# Engine default service account, which often holds the Editor role in the whole project.
+resource "google_service_account" "delivery-server" {
+  count = local.createServiceAccount ? 1 : 0
+
+  project      = var.project
+  account_id   = "delivery-server"
+  display_name = "Delivery server"
+  description  = "The identity of the Delivery server VM."
+}
+
+# Lets the logging agent of the VM send the container logs to Cloud Logging, as the
+# `google-logging-enabled` metadata of the instance template asks. The server itself calls
+# no Google Cloud APIs, so the account needs no other role.
+#
+# The grant adds the account to the role without touching the other members of the role.
+resource "google_project_iam_member" "delivery-server-log-writer" {
+  count = local.createServiceAccount ? 1 : 0
+
+  project = var.project
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${local.serviceAccountEmail}"
+}
+
+locals {
   # The server reads the port of its gRPC endpoint from the `PORT` environment variable:
   # https://github.com/SpineEventEngine/delivery/blob/master/server/README.md
   portEnv = [
@@ -70,14 +110,15 @@ locals {
 module "instance_template" {
   source = "./modules/instance-template"
 
-  project             = var.project
-  region              = var.region
-  network             = module.delivery_network.network
-  subnetwork          = module.delivery_network.subnets[var.region]
-  container           = var.container
-  machine_type        = var.vm_machine_type
-  env                 = concat(var.env, local.portEnv, local.adminEnv)
-  additional_metadata = var.metadata
+  project               = var.project
+  region                = var.region
+  network               = module.delivery_network.network
+  subnetwork            = module.delivery_network.subnets[var.region]
+  container             = var.container
+  machine_type          = var.vm_machine_type
+  env                   = concat(var.env, local.portEnv, local.adminEnv)
+  additional_metadata   = var.metadata
+  service_account_email = local.serviceAccountEmail
 }
 
 resource "google_compute_instance_from_template" "delivery-server" {
@@ -108,6 +149,10 @@ resource "google_compute_instance_from_template" "delivery-server" {
       error_message = "The `port`, the port of the Admin server, and the SSH port (22) must differ from each other."
     }
   }
+
+  # The VM sends its logs from the first boot, so it is created after its account is granted
+  # the role to write them.
+  depends_on = [google_project_iam_member.delivery-server-log-writer]
 }
 
 # Deployments created with the `SpineEventEngine/spine-liquor/google` module keep their

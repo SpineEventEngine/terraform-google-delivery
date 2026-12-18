@@ -24,11 +24,6 @@ locals {
   google_registry = can(regex("(^|\\.)(pkg\\.dev|gcr\\.io)$", local.container_registry)) ? local.container_registry : ""
 }
 
-data "google_compute_default_service_account" "default" {
-  # The default service account of GCE instances.
-  project = var.project
-}
-
 # Generates Instance Template for the Delivery server VMs.
 #
 # For details about all inputs, see the module docs:
@@ -42,8 +37,12 @@ module "vm_instance_template" {
   name_prefix         = "delivery-${var.region}"
   preemptible         = false
   on_host_maintenance = "MIGRATE"
+  # The instances run under the given account, so the module must not create one of its own.
+  create_service_account = false
+  # The `cloud-platform` scope leaves the access of the VM to the IAM roles of the account,
+  # as Google recommends for the accounts dedicated to a workload.
   service_account = {
-    email = data.google_compute_default_service_account.default.email
+    email = var.service_account_email
     scopes = [
       "https://www.googleapis.com/auth/cloud-platform"
     ]
