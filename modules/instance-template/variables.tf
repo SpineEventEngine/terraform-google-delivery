@@ -23,13 +23,31 @@ variable "region" {
 }
 
 variable "network" {
-  description = "The name of VPC network to assign to an instance template."
+  description = <<EOT
+    The name of the VPC network to attach the instances to.
+
+    `null` when the Delivery module places the server in an existing subnetwork: Compute Engine
+    then takes the network from the subnetwork.
+  EOT
   type        = string
+  default     = null
 }
 
 variable "subnetwork" {
-  description = "The name of a subnetwork to assign to an instance template."
+  description = "The name of the subnetwork to attach the instances to."
   type        = string
+}
+
+variable "subnetwork_project" {
+  description = <<EOT
+    The ID of the project that the subnetwork belongs to: the project of the instances for
+    a subnetwork of their own project, and the host project for a subnetwork of a Shared VPC.
+
+    `null` for the network that the Delivery module creates. The template is then built with
+    the same settings as before this input existed.
+  EOT
+  type        = string
+  default     = null
 }
 
 variable "container" {

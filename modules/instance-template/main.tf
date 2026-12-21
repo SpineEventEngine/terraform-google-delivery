@@ -77,7 +77,8 @@ module "vm_instance_template" {
   }
 
   # Network interface.
-  network    = var.network
-  subnetwork = var.subnetwork
-  tags       = ["grpc"]
+  network            = var.network
+  subnetwork         = var.subnetwork
+  subnetwork_project = var.subnetwork_project
+  tags               = ["grpc"]
 }
