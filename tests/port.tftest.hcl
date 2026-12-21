@@ -144,6 +144,21 @@ run "distinct_admin_port_accepted" {
     condition     = output.port == 8080
     error_message = "A `port` distinct from the Admin server port must be accepted."
   }
+  assert {
+    condition     = output.admin_port == 8181
+    error_message = "The `admin_port` output must carry the `port` of the `admin` input."
+  }
+}
+
+run "admin_default_port" {
+  command = plan
+  variables {
+    admin = { enabled = true }
+  }
+  assert {
+    condition     = output.admin_port == 8080
+    error_message = "The `admin_port` output must be 8080, the default port of the Admin server, when the `admin` input gives no `port`."
+  }
 }
 
 run "admin_disabled_accepted" {
@@ -154,5 +169,9 @@ run "admin_disabled_accepted" {
   assert {
     condition     = output.port == 8080
     error_message = "The Admin server port is free while the Admin server is disabled."
+  }
+  assert {
+    condition     = output.admin_port == null
+    error_message = "The `admin_port` output must be `null` while the Admin server is disabled."
   }
 }
