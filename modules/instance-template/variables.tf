@@ -40,11 +40,14 @@ variable "subnetwork" {
 
 variable "subnetwork_project" {
   description = <<EOT
-    The ID of the project that the subnetwork belongs to: the project of the instances for
-    a subnetwork of their own project, and the host project for a subnetwork of a Shared VPC.
+    The ID of the project that the subnetwork belongs to.
 
-    Required, because the subnetwork is given by its name. Without the project, the Google
-    provider would look for the subnetwork in the project of the provider configuration.
+    Users of the Delivery module do not set this input. The Delivery module always passes it:
+    the value of its own optional `subnetwork_project` input, or `project` when that is omitted.
+
+    This input has no default on purpose. The subnetwork is given by its name, so without
+    the project, the Google provider would look for the subnetwork in the project of
+    the `provider` block, which may be a different one.
   EOT
   type        = string
 }
