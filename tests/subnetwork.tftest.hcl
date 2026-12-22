@@ -49,6 +49,10 @@ run "own_network_without_subnetwork" {
     error_message = "Without `subnetwork`, the VM must be placed in the subnetwork of the `delivery` network."
   }
   assert {
+    condition     = google_compute_instance_from_template.delivery-server.network_interface[0].subnetwork_project == "example-project"
+    error_message = "The subnetwork of the `delivery` network must be looked up in `project`, not in the project of the provider configuration."
+  }
+  assert {
     condition     = output.ip_address == "203.0.113.10"
     error_message = "The `ip_address` output must carry the external IP address given in `vm_address`."
   }

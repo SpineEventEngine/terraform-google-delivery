@@ -43,11 +43,10 @@ variable "subnetwork_project" {
     The ID of the project that the subnetwork belongs to: the project of the instances for
     a subnetwork of their own project, and the host project for a subnetwork of a Shared VPC.
 
-    `null` for the network that the Delivery module creates. The template is then built with
-    the same settings as before this input existed.
+    Required, because the subnetwork is given by its name. Without the project, the Google
+    provider would look for the subnetwork in the project of the provider configuration.
   EOT
   type        = string
-  default     = null
 }
 
 variable "container" {

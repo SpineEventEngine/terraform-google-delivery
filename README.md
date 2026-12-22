@@ -34,6 +34,12 @@ configurations of your root configuration, as the example below shows. Terraform
 credentials through [Application Default Credentials][adc]. On a workstation,
 `gcloud auth application-default login` provides them.
 
+The module creates everything in the project given in its `project` input, and does not use
+the `project` of your `provider` blocks. The two may differ, and your `provider` blocks may name
+no project at all, so one configuration can deploy Delivery servers to several projects with
+the same `provider` blocks. Your own resources that name no project, such as
+`google_compute_address` in the example below, still use the one of the `provider` block.
+
 The module creates no service account and grants no IAM roles. It runs the VM under the existing
 account whose email is given in `service_account_email`, so the identity running Terraform needs,
 besides the Compute Engine permissions, the Service Account User role
@@ -612,6 +618,13 @@ the network, its subnetwork, and its firewall rules as moved, with lines such as
 and creates, changes, or destroys none of them. The other new inputs, `subnetwork_project` and
 `vm_internal_address`, are optional too. Without the new inputs, the module creates the same
 resources, with the same settings, as before.
+
+The module now names the project of the subnetwork, `project`, in the instance template and in
+the VM. Before, the Google provider took that project from the `provider` block. Existing
+deployments see no change, because the state already holds the same project. The one exception is
+a configuration that gives the project *number* in the `project` input. The state holds the project
+ID, so the two differ, and `terraform plan` shows the instance template and the VM as replaced.
+The input expects the project ID.
 
 Upgrading from `0.11.0`
 ----------

@@ -24,13 +24,13 @@ locals {
 
   # The subnetwork the VM is placed in, and the project that the subnetwork belongs to.
   #
-  # For an existing subnetwork, the project is always passed on: for a subnetwork given by
-  # its name, the Google provider would otherwise look for the subnetwork in the project of
-  # the provider configuration, not in `var.project`. For the network that the module
-  # creates, no project is passed, as before the `subnetwork` input existed, so that
-  # the instance template and the VM of the existing deployments stay as they are.
+  # The instance template and the VM refer to the subnetwork by its name, so the project must
+  # always be passed along with it. Otherwise, the Google provider looks for the subnetwork in
+  # the project of the provider configuration, which may differ from `var.project` or be unset.
+  # The provider records the project of the subnetwork in the state in any case, so passing it
+  # changes nothing in the deployments created before the module did so.
   vmSubnetwork        = local.ownNetwork ? module.delivery_network[0].subnets[var.region] : var.subnetwork
-  vmSubnetworkProject = local.ownNetwork ? null : coalesce(var.subnetwork_project, var.project)
+  vmSubnetworkProject = coalesce(var.subnetwork_project, var.project)
 }
 
 # Init VPC network for the Delivery server instances, unless the server is placed in
