@@ -23,12 +23,32 @@ variable "region" {
 }
 
 variable "network" {
-  description = "The name of VPC network to assign to an instance template."
+  description = <<EOT
+    The name of the VPC network to attach the instances to.
+
+    `null` when the Delivery module places the server in an existing subnetwork: Compute Engine
+    then takes the network from the subnetwork.
+  EOT
   type        = string
+  default     = null
 }
 
 variable "subnetwork" {
-  description = "The name of a subnetwork to assign to an instance template."
+  description = "The name of the subnetwork to attach the instances to."
+  type        = string
+}
+
+variable "subnetwork_project" {
+  description = <<EOT
+    The ID of the project that the subnetwork belongs to.
+
+    Users of the Delivery module do not set this input. The Delivery module always passes it:
+    the value of its own optional `subnetwork_project` input, or `project` when that is omitted.
+
+    This input has no default on purpose. The subnetwork is given by its name, so without
+    the project, the Google provider would look for the subnetwork in the project of
+    the `provider` block, which may be a different one.
+  EOT
   type        = string
 }
 
