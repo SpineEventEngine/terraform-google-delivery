@@ -282,10 +282,16 @@ once the VM runs:
   the output of the server is on the VM: connect to it over SSH and run
   `sudo docker logs delivery-server`.
 - **Artifact Registry Reader was missing.** Grant the role, and then restart the VM, for example
-  with `gcloud compute instances reset delivery-server --zone <zone>`. The VM downloads the image
-  only when it boots. It does so on every boot, so removing the role later stops the server
-  at the next restart of the VM. The download error is in the output of the startup script:
-  `gcloud compute instances get-serial-port-output delivery-server --zone <zone>`.
+  with `gcloud compute instances reset delivery-server --project <project> --zone <zone>`.
+  The VM downloads the image only when it boots. It does so on every boot, so removing the role
+  later stops the server at the next restart of the VM. The download error is in the output of
+  the startup script:
+  `gcloud compute instances get-serial-port-output delivery-server --project <project> --zone <zone>`.
+
+In these commands, `<project>` and `<zone>` are the values of the `project` and `zone` inputs of
+the module. Always give the project. Without `--project`, `gcloud` uses the project of its own
+active configuration, and if that project has a VM with the same name in the same zone,
+the command acts on that VM instead.
 
 Two other mistakes make `terraform apply` fail, with an error from Compute Engine, when it creates
 the instance template or the VM: an email of an account that does not exist, and an identity
@@ -376,6 +382,11 @@ The applications then connect to `"${module.delivery.internal_ip_address}:${modu
 
 ### What you must do
 
+In the `gcloud` commands below, `<project>` and `<zone>` are the values of the `project` and `zone`
+inputs of the module. The VM is always in that project, even when its subnetwork is in another one.
+Always give the project. Without `--project`, `gcloud` uses the project of its own active
+configuration, and the command may act on a VM or a subnetwork with the same name there.
+
 #### 1. Allow the applications to connect
 
 A VPC network blocks every incoming connection that no firewall rule allows. In the network of
@@ -412,7 +423,7 @@ When the Admin server is enabled, create a second rule in the same way for the p
 no external IP address is reachable only from inside its network: for example through a VPN, or
 through IAP TCP forwarding, which is described for SSH below. With IAP, the rule must allow
 `35.235.240.0/20`, and the command is
-`gcloud compute start-iap-tunnel delivery-server <admin port> --local-host-port=localhost:<admin port> --zone <zone>`.
+`gcloud compute start-iap-tunnel delivery-server <admin port> --local-host-port=localhost:<admin port> --project <project> --zone <zone>`.
 
 **If the rule is missing,** the server starts and runs, but the connections of the applications
 time out. Neither Terraform nor the server reports anything. The `default` network is an exception:
@@ -428,7 +439,10 @@ needs Google APIs to download the server image from Artifact Registry when it bo
 its logs to Cloud Logging. Before you apply the module:
 
 1. **Turn on Private Google Access on the subnetwork** given in `subnetwork`:
-   - with `gcloud`: `gcloud compute networks subnets update SUBNETWORK --region REGION --enable-private-ip-google-access`;
+   - with `gcloud`:
+     `gcloud compute networks subnets update <subnetwork> --project <subnetwork project> --region <region> --enable-private-ip-google-access`.
+     Here, `<subnetwork project>` is the project that the subnetwork belongs to. For a Shared VPC,
+     it is the host project, the one given in `subnetwork_project`. Otherwise, it is `<project>`;
    - in Terraform: `private_ip_google_access = true` on the `google_compute_subnetwork` resource.
 
    The published Delivery server image is in Artifact Registry, so for that image this step is
@@ -442,7 +456,7 @@ The module neither sets these up nor checks them, because they are settings of y
 to start, but the server never starts: the VM cannot download the image. To find the error:
 
 - **In every case, read the output of the startup script,** which has the error:
-  `gcloud compute instances get-serial-port-output delivery-server --zone <zone>`.
+  `gcloud compute instances get-serial-port-output delivery-server --project <project> --zone <zone>`.
 - **When Private Google Access is off,** do not expect anything in Cloud Logging: the VM cannot
   reach it, so none of its logs arrive there.
 - **When Private Google Access is on, and only Cloud NAT is missing** for an image outside Google,
@@ -450,9 +464,9 @@ to start, but the server never starts: the VM cannot download the image. To find
 
 To fix it, turn on Private Google Access, or set up Cloud NAT, and then restart the VM, because
 the VM downloads the image only when it boots:
-`gcloud compute instances reset delivery-server --zone <zone>`. Turning Private Google Access off
-later stops the logs from reaching Cloud Logging, and stops the server at the next restart of
-the VM.
+`gcloud compute instances reset delivery-server --project <project> --zone <zone>`.
+Turning Private Google Access off later stops the logs from reaching Cloud Logging, and stops
+the server at the next restart of the VM.
 
 #### 3. Allow SSH, if you need it
 
@@ -468,15 +482,16 @@ To connect to a VM with no external IP address from outside its network, use
 2. **Give the person who connects** the IAP-secured Tunnel User role
    (`roles/iap.tunnelResourceAccessor`), and permission to connect to the VM over SSH, for example
    the Compute Instance Admin role (`roles/compute.instanceAdmin.v1`).
-3. **Connect** with `gcloud compute ssh delivery-server --zone <zone> --tunnel-through-iap`. For a VM
-   with no external IP address, `gcloud` uses IAP even without the flag.
+3. **Connect** with
+   `gcloud compute ssh delivery-server --project <project> --zone <zone> --tunnel-through-iap`.
+   For a VM with no external IP address, `gcloud` uses IAP even without `--tunnel-through-iap`.
 
 IAP works for a VM with an external IP address too, and it is safer than opening port `22` to
 the internet.
 
 **If it is missing,** SSH connections time out, and the server keeps working. The output of
 the startup script is still available without SSH:
-`gcloud compute instances get-serial-port-output delivery-server --zone <zone>`.
+`gcloud compute instances get-serial-port-output delivery-server --project <project> --zone <zone>`.
 
 #### 4. For a Shared VPC: give the host project, and the role to use its subnetwork
 
@@ -497,13 +512,30 @@ to the self link of the shared subnetwork, such as
 `projects/HOST_PROJECT/regions/REGION/subnetworks/SUBNETWORK`. When you omit `vm_internal_address`,
 Compute Engine picks a free address in the shared subnetwork, and there is nothing to reserve.
 
-**If `subnetwork_project` or the Compute Network User role is missing,** Terraform fails with
-an error:
+**Check the host project before you apply the module,** because Terraform may not report
+a missing `subnetwork_project`:
 
-- without `subnetwork_project`, the module looks for the subnetwork in `project`, and
-  `terraform apply` fails because the subnetwork is not there;
-- without the Compute Network User role, `terraform apply` fails with a permission error from
-  Compute Engine when it creates the instance template or the VM.
+1. Find the ID of the host project that your service project is attached to:
+   `gcloud compute shared-vpc get-host-project <project>`.
+2. In the output of `terraform plan`, make sure that `subnetwork_project` of the instance template
+   and of the VM is that ID.
+
+**If `subnetwork_project` is missing,** the module looks for the subnetwork in `project`, which is
+the service project. What happens next depends on whether the service project has a subnetwork
+with the same name in the same region:
+
+- **If it has none,** `terraform apply` fails, because the subnetwork is not there.
+- **If it has one,** `terraform apply` succeeds, and places the server in that subnetwork instead
+  of the shared one. Terraform reports no error, because it cannot know which of the two you meant.
+  The server is then in the wrong network, where the applications of the Shared VPC normally cannot
+  reach it.
+
+To fix it, give the host project in `subnetwork_project`, and apply again. If the server was placed
+in the wrong network, this replaces the instance template and the VM, with a downtime while the new
+VM starts.
+
+**If the Compute Network User role is missing,** `terraform apply` fails with a permission error
+from Compute Engine when it creates the instance template or the VM.
 
 If something from steps 1 to 3 is missing, Terraform reports no error, in a Shared VPC as in any
 other network. Each step says what happens then.
