@@ -433,13 +433,20 @@ its logs to Cloud Logging. Before you apply the module:
 The module neither sets these up nor checks them, because they are settings of your network.
 
 **If it is missing,** `terraform apply` succeeds, because Terraform does not wait for the server
-to start, but the server never starts: the VM cannot download the image. The error is not in
-Cloud Logging either, because the logs cannot reach it. It is in the output of the startup script:
-`gcloud compute instances get-serial-port-output delivery-server --zone <zone>`. To fix it, turn on
-Private Google Access, or set up Cloud NAT, and then restart the VM, because the VM downloads
-the image only when it boots: `gcloud compute instances reset delivery-server --zone <zone>`.
-Turning Private Google Access off later stops the logs from reaching Cloud Logging, and stops
-the server at the next restart of the VM.
+to start, but the server never starts: the VM cannot download the image. To find the error:
+
+- **In every case, read the output of the startup script,** which has the error:
+  `gcloud compute instances get-serial-port-output delivery-server --zone <zone>`.
+- **When Private Google Access is off,** do not expect anything in Cloud Logging: the VM cannot
+  reach it, so none of its logs arrive there.
+- **When Private Google Access is on, and only Cloud NAT is missing** for an image outside Google,
+  the VM still reaches Cloud Logging. Look at the logs of the VM there too.
+
+To fix it, turn on Private Google Access, or set up Cloud NAT, and then restart the VM, because
+the VM downloads the image only when it boots:
+`gcloud compute instances reset delivery-server --zone <zone>`. Turning Private Google Access off
+later stops the logs from reaching Cloud Logging, and stops the server at the next restart of
+the VM.
 
 #### 3. Allow SSH, if you need it
 
@@ -474,19 +481,26 @@ create their VMs in its subnetworks. To place the server in such a subnetwork:
   stay in `project`, which must be a service project attached to the host project.
 - **Give the identity running Terraform the Compute Network User role**
   (`roles/compute.networkUser`) on the subnetwork or on the whole host project.
-- **Set up the firewall rules and Private Google Access above in the host project,** because they
-  belong to the network and to the subnetwork. Usually, whoever administers the host project does
-  it.
-- **Reserve the internal IP address in `project`,** with the `subnetwork` of the
-  `google_compute_address` set to the self link of the shared subnetwork, such as
-  `projects/HOST_PROJECT/regions/REGION/subnetworks/SUBNETWORK`.
+- **Set up the firewall rules, Private Google Access, and Cloud NAT from steps 1 to 3 in the host
+  project,** because they belong to the network and its subnetworks. Usually, whoever administers
+  the host project does it. The roles from step 3 are for the VM, so grant them in `project`.
 
-**If something is missing,** Terraform fails with an error, unlike in the steps above:
+**Only if you want a fixed internal IP address,** reserve it, and pass it in `vm_internal_address`.
+Create the `google_compute_address` in `project`, not in the host project, and set its `subnetwork`
+to the self link of the shared subnetwork, such as
+`projects/HOST_PROJECT/regions/REGION/subnetworks/SUBNETWORK`. When you omit `vm_internal_address`,
+Compute Engine picks a free address in the shared subnetwork, and there is nothing to reserve.
+
+**If `subnetwork_project` or the Compute Network User role is missing,** Terraform fails with
+an error:
 
 - without `subnetwork_project`, the module looks for the subnetwork in `project`, and
   `terraform apply` fails because the subnetwork is not there;
 - without the Compute Network User role, `terraform apply` fails with a permission error from
   Compute Engine when it creates the instance template or the VM.
+
+If something from steps 1 to 3 is missing, Terraform reports no error, in a Shared VPC as in any
+other network. Each step says what happens then.
 
 ### Removing the external IP address later
 
@@ -528,7 +542,12 @@ the VPC network of the server:
 | App Engine flexible environment                | Directly, when the application runs in the network of the server. Its instances use the `default` network unless `app.yaml` names another one ([network settings][gae-flex-network]).                                            |
 | App Engine standard environment                | Through Direct VPC egress, generally available since November 12, 2026 ([release notes][gae-standard-release-notes]), with the limitations listed below. Or through a [Serverless VPC Access connector][serverless-vpc-access]. |
 | Cloud Run                                      | Through Direct VPC egress, generally available since April 24, 2024 ([announcement][cloud-run-direct-vpc-egress]). Or through a [Serverless VPC Access connector][serverless-vpc-access].                                      |
-| Anywhere else, including outside Google Cloud  | Through the external IP address given in `vm_address`, or through a VPN or Interconnect connection to the network.                                                                                                                |
+| Anywhere else, including outside Google Cloud  | Through a private connection to the network of the server, such as a VPN or Interconnect connection.                                                                                                                              |
+
+An application with none of these ways cannot use the internal IP address. It can connect to
+the server only over the internet, by the external IP address. For that, the VM needs `vm_address`,
+and a firewall rule of your network must allow the external addresses of the application.
+A server with an internal IP address only is out of reach for such an application.
 
 The firewall rule of [step 1](#1-allow-the-applications-to-connect) must allow the addresses that
 the traffic comes from: for Direct VPC egress, the IP address range of the subnetwork it uses; for
